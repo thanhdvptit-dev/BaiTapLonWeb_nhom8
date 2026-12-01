@@ -1,0 +1,19 @@
+# Deploy một dịch vụ duy nhất lên Render: Express vừa phục vụ API vừa phục vụ giao diện đã build.
+# Cần tạo sẵn cơ sở dữ liệu MongoDB Atlas (gói miễn phí) và điền MONGODB_URI trong bảng điều khiển Render.
+services:
+  - type: web
+    name: hh-store
+    runtime: node
+    plan: free
+    buildCommand: npm install --prefix server && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MOBILEAPI_KEY
+        sync: false
