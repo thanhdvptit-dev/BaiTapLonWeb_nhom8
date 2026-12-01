@@ -21,7 +21,7 @@ router.post('/categories', protect, restrictTo('admin'), categories.create);
 router.put('/categories/:id', protect, restrictTo('admin'), categories.update);
 router.delete('/categories/:id', protect, restrictTo('admin'), categories.remove);
 
-// Sản phẩm (các đường cố định phải đặt trước /:id)
+// Sản phẩm
 router.get('/products', products.list);
 router.get('/products/featured', products.featured);
 router.get('/products/brands', products.brands);
@@ -38,9 +38,5 @@ router.delete('/reviews/:id', protect, reviews.remove);
 // Người dùng (admin)
 router.get('/users', protect, restrictTo('admin'), users.list);
 router.patch('/users/:id/role', protect, restrictTo('admin'), users.setRole);
-
-/* CHỖ TRỐNG CHO TÍNH NĂNG SAU NÀY
-   Giỏ hàng / đơn hàng: tạo models/Order.js (user ref, items[{product ref, qty, price}]) + controllers/orders.js, rồi thêm:
-   router.post('/orders', protect, orders.create);  router.get('/orders/mine', protect, orders.mine); */
 
 module.exports = router;
