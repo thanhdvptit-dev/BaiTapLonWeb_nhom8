@@ -11,52 +11,75 @@ const { toListItem, toDetail } = require('../services/catalog');
 const SORTS = { asc: { price: 1 }, desc: { price: -1 }, off: { discount: -1, price: 1 } };
 const num = v => (v === undefined || v === '' ? undefined : Number(v));
 
-/* Điều kiện lọc được gom ở một chỗ. Muốn thêm bộ lọc mới (RAM, mức giá...) chỉ cần thêm một dòng vào đây
-   rồi gửi thêm tham số từ client (xem client/src/store/productsSlice.js). */
+function toArray(val) {
+  if (!val) return [];
+  if (Array.isArray(val)) return val.flatMap(v => String(v).split(',')).map(s => s.trim()).filter(Boolean);
+  return String(val).split(',').map(s => s.trim()).filter(Boolean);
+}
+
 async function buildFilter(query) {
   const filter = {};
+
   if (query.category) {
     const cat = await Category.findOne({ slug: String(query.category) });
-    filter.category = cat ? cat._id : null; // slug lạ thì không có kết quả
+    filter.category = cat ? cat._id : null;
   }
-  if (query.brand) filter.brand = { $in: String(query.brand).split(',').map(b => new RegExp(`^${escapeRegex(b.trim())}$`, 'i')) };
+
+  const brands = toArray(query.brand);
+  if (brands.length > 0) {
+    filter.brand = { $in: brands.map(b => new RegExp(`^${escapeRegex(b)}$`, 'i')) };
+  }
+
+  const rams = toArray(query.ram);
+  if (rams.length > 0) {
+    filter['specs.RAM'] = { $in: rams.map(r => new RegExp(escapeRegex(r), 'i')) };
+  }
+
   if (query.q) {
     const words = plain(query.q).split(/\s+/).filter(Boolean);
     if (words.length) filter.$and = words.map(w => ({ searchKey: new RegExp(escapeRegex(w)) }));
   }
+
   const min = num(query.minPrice), max = num(query.maxPrice);
   if (Number.isFinite(min) || Number.isFinite(max)) {
     filter.price = {};
     if (Number.isFinite(min)) filter.price.$gte = min;
     if (Number.isFinite(max)) filter.price.$lte = max;
   }
+
   if (query.featured === 'true') filter.featured = true;
-  if (query.inStock === 'true' && ['hn', 'hcm'].includes(query.city)) filter[`stock.${query.city}`] = { $gt: 0 };
+
+  if (query.inStock === 'true' && ['hn', 'hcm'].includes(query.city)) {
+    filter[`stock.${query.city}`] = { $gt: 0 };
+  }
+
   return filter;
 }
 
-// GET /api/products?category=&brand=&q=&minPrice=&maxPrice=&inStock=true&city=hn&sort=asc|desc|off&page=1&limit=20
 exports.list = asyncHandler(async (req, res) => {
   const filter = await buildFilter(req.query);
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
   const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+
   const [rows, total] = await Promise.all([
-    Product.find(filter).populate('category').sort(SORTS[req.query.sort] || { code: 1, createdAt: 1 }).skip((page - 1) * limit).limit(limit),
+    Product.find(filter)
+      .populate('category')
+      .sort(SORTS[req.query.sort] || { code: 1, createdAt: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
     Product.countDocuments(filter),
   ]);
+
   res.json({ items: rows.map(toListItem), total, page, limit, pages: Math.ceil(total / limit) });
 });
 
-// GET /api/products/featured: sản phẩm nổi bật cho banner trang chủ
 exports.featured = asyncHandler(async (_req, res) => {
   const rows = await Product.find({ featured: true }).populate('category').sort({ code: 1 }).limit(60);
   res.json(rows.map(toListItem));
 });
 
-// GET /api/products/brands: danh sách hãng (cho bộ lọc sau này)
 exports.brands = asyncHandler(async (_req, res) => res.json((await Product.distinct('brand')).sort()));
 
-// GET /api/products/:id
 exports.detail = asyncHandler(async (req, res) => {
   const p = await Product.findById(req.params.id).populate('category');
   if (!p) throw new AppError(404, 'Không tìm thấy sản phẩm.');
@@ -79,7 +102,6 @@ async function resolveCategory(value) {
 const checkImages = v => (v === undefined || (Array.isArray(v) && v.length <= 10 && v.every(s => typeof s === 'string' && /^(https?:\/\/|\/)\S+$/.test(s) && s.length < 2000))
   ? undefined : 'Ảnh phải là mảng tối đa 10 đường dẫn http(s) hoặc bắt đầu bằng "/"');
 
-// POST /api/products (admin) -> 201
 exports.create = asyncHandler(async (req, res) => {
   validateBody(req.body, {
     name: rules.text('Tên sản phẩm'), brand: rules.text('Hãng', { max: 60 }), category: v => (v ? undefined : 'Vui lòng chọn danh mục'),
@@ -91,7 +113,6 @@ exports.create = asyncHandler(async (req, res) => {
   res.status(201).json(toListItem(await created.populate('category')));
 });
 
-// PUT /api/products/:id (admin)
 exports.update = asyncHandler(async (req, res) => {
   validateBody(req.body, { images: checkImages });
   const p = await Product.findById(req.params.id);
@@ -99,11 +120,10 @@ exports.update = asyncHandler(async (req, res) => {
   for (const k of FIELDS) if (req.body[k] !== undefined) p[k] = req.body[k];
   if (req.body.category) p.category = await resolveCategory(req.body.category);
   p.markModified('specs');
-  await p.save(); // chạy lại validate để tính giảm giá và khóa tìm kiếm
+  await p.save();
   res.json(toListItem(await p.populate('category')));
 });
 
-// DELETE /api/products/:id (admin) -> 204
 exports.remove = asyncHandler(async (req, res) => {
   const p = await Product.findById(req.params.id);
   if (!p) throw new AppError(404, 'Không tìm thấy sản phẩm.');
